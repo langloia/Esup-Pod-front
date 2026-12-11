@@ -93,18 +93,31 @@ const normalizeVideoList = (data: VideoListResponse): Video[] => {
 
 // --- React Query Hooks ---
 
-export function useVideo(slug: string, enabled = true) {
+export function useVideo(
+  slug: string,
+  enabled = true,
+  shareToken?: string | null,
+) {
   const { accessToken, refresh } = useAuth();
 
   return useQuery<Video, Error>({
-    queryKey: ["video", slug],
+    queryKey: shareToken ? ["video", slug, shareToken] : ["video", slug],
     queryFn: async () => {
       const res = await authFetch(getRoutes().video.get(slug), {
         accessToken,
         onRefresh: refresh,
+        headers: shareToken ? { "X-Video-Token": shareToken } : undefined,
       });
 
-      if (res.status === 404 && !accessToken) throw new Error("AUTH_REQUIRED");
+      if (res.status === 404) {
+        if (shareToken) {
+          throw new Error("SHARE_TOKEN_INVALID");
+        }
+
+        if (!accessToken) {
+          throw new Error("AUTH_REQUIRED");
+        }
+      }
       if (!res.ok) throw new Error("Erreur de chargement de la vidéo.");
 
       return requestJson<Video>(res);

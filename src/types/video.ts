@@ -162,12 +162,16 @@ export interface VideoStats {
 }
 
 export interface VideoAccessToken {
-  id: string;
+  id: number | string;
+  token: string;
   video: number;
-  name: string;
-  description: string | null;
-  valid_until: string | null;
+  label: string;
+  expires_at: string | null;
   is_active: boolean;
+  is_valid: boolean;
+  use_count: number;
+  last_used_at: string | null;
   created_at: string;
-  url: string;
+  token_url: string;
+  embed_url: string;
 }

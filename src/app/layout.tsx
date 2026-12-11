@@ -52,6 +52,14 @@ export default async function RootLayout({
               (function() {
                 try {
                   var saved = localStorage.getItem('pod_theme');
+                  var path = window.location.pathname;
+                  var hasIframeParam = new URLSearchParams(window.location.search).get("is_iframe") === "true";
+                  var isPublicVideoIframe = /^\\/video\\/[^/]+\\/?$/.test(path) && hasIframeParam;
+                  var isVideoEmbed = path.startsWith("/video/embed/") || isPublicVideoIframe;
+
+                  if (isVideoEmbed) {
+                    document.documentElement.classList.add("video-embed-mode");
+                  }
                   if (saved === 'dark') {
                     document.documentElement.setAttribute('data-theme', 'dark');
                     document.documentElement.classList.add('cunningham-theme--dark', 'dark-mode');

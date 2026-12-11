@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState, useMemo } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useMemo,
+} from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import PlaylistSidebar from "@/src/components/collection/PlaylistSidebar/PlaylistSidebar";
 import FavoritesSidebar from "@/src/components/collection/FavoritesSidebar/FavoritesSidebar";
@@ -136,16 +142,26 @@ export default function Video() {
   const { t, locale } = useTranslation();
   const slug = Array.isArray(params.slug) ? params.slug[0] : params.slug;
   const searchParams = useSearchParams();
+  const isIframe = searchParams.get("is_iframe") === "true";
   const playlistSlug = searchParams.get("playlist");
   const favoritesParam = searchParams.get("favorites");
   const showFavoritesSidebar = favoritesParam === "1";
   const { config } = useAppConfig();
+  const shareToken = searchParams.get("token");
+
+  useLayoutEffect(() => {
+    if (!isIframe) return;
+
+    const root = document.documentElement;
+    root.classList.add("video-embed-mode");
+    return () => root.classList.remove("video-embed-mode");
+  }, [isIframe]);
 
   const {
     data: video,
     isLoading: useVideoLoading,
     error,
-  } = useVideo(slug ?? "");
+  } = useVideo(slug ?? "", true, shareToken);
   const useVideoError = error?.message ?? null;
   const { mutateAsync: unlockVideoMutation } = useUnlockVideo();
   const unlockVideo = useCallback(
@@ -161,7 +177,9 @@ export default function Video() {
   const time = secondToMinute(video?.duration || 0);
   const { accessToken, refresh, user } = useAuth();
   const authRequired =
-    Boolean(video?.is_auth_required) || useVideoError === "AUTH_REQUIRED";
+    !shareToken &&
+    (Boolean(video?.is_auth_required) || useVideoError === "AUTH_REQUIRED");
+
   const { isAuthenticated } = useRequireAuth("/login", authRequired);
   const { isOwnerOrCoOwner } = useVideoPermissions(video ?? null);
 
@@ -189,7 +207,20 @@ export default function Video() {
   const [streamToken, setStreamToken] = useState<{
     slug: string;
     token: string;
+    shareToken: string | null;
   } | null>(null);
+  const [streamTokenError, setStreamTokenError] = useState<{
+    key: string;
+    message: string;
+  } | null>(null);
+
+  const streamTokenRequestKey = video
+    ? `${video.slug}:${shareToken ?? ""}`
+    : "";
+  const currentStreamTokenError =
+    streamTokenError?.key === streamTokenRequestKey
+      ? streamTokenError.message
+      : null;
   const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false);
   const [mobileTab, setMobileTab] = useState("description");
 
@@ -254,13 +285,16 @@ export default function Video() {
 
   const resolvedStreamUrl = useMemo(() => {
     if (!video) return "";
-    if (video.video_url) return video.video_url;
+    if (video.video_url && !shareToken) return video.video_url;
     const baseStreamUrl = getRoutes().video.stream(video.slug);
-    if (streamToken?.slug === video.slug) {
+    if (
+      streamToken?.slug === video.slug &&
+      streamToken.shareToken === shareToken
+    ) {
       return `${baseStreamUrl}?token=${streamToken.token}`;
     }
     return "";
-  }, [video, streamToken]);
+  }, [video, streamToken, shareToken]);
 
   const handleVideoEnded = () => {
     if (!nextVideoSlug) {
@@ -292,8 +326,9 @@ export default function Video() {
     if (!video || video.status !== "RE") return;
     if (video.is_auth_required) return;
     if (video.has_password) return;
+    if (!video || shareToken) return;
     unlockVideo(video.slug);
-  }, [video, unlockVideo]);
+  }, [video, unlockVideo, shareToken]);
 
   useEffect(() => {
     if (video?.title) {
@@ -343,31 +378,54 @@ export default function Video() {
 
   useEffect(() => {
     if (!video) return;
-    if (video.video_url) {
+
+    if (video.video_url && !shareToken) {
       return;
     }
+
+    let cancelled = false;
 
     const fetchStreamToken = async () => {
       try {
         const response = await authFetch(
-          `${getRoutes().video.get(video.slug)}create-stream-token/`,
+          getRoutes().video.createStreamToken(video.slug),
           {
             method: "POST",
             accessToken,
             onRefresh: refresh,
+            headers: shareToken ? { "X-Video-Token": shareToken } : undefined,
           },
         );
-        if (response.ok) {
-          const data = await requestJson<{ stream_token: string }>(response);
-          setStreamToken({ slug: video.slug, token: data.stream_token });
-        }
-      } catch (err) {
-        console.error("Failed to fetch stream token", err);
+
+        const data = await requestJson<{ stream_token: string }>(response);
+
+        if (cancelled) return;
+
+        setStreamToken({
+          slug: video.slug,
+          token: data.stream_token,
+          shareToken,
+        });
+        setStreamTokenError(null);
+      } catch (error) {
+        if (cancelled) return;
+
+        setStreamTokenError({
+          key: `${video.slug}:${shareToken ?? ""}`,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Impossible de préparer la lecture de cette vidéo.",
+        });
       }
     };
 
-    fetchStreamToken();
-  }, [video, accessToken, refresh]);
+    void fetchStreamToken();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [video, accessToken, shareToken, refresh]);
 
   const handleUnlock = async () => {
     if (!video || isUnlocking) return;
@@ -456,7 +514,7 @@ export default function Video() {
   }
 
   const needsPassword = video
-    ? video.status === "RE" && video.has_password && !isUnlocked
+    ? video.status === "RE" && video.has_password && !isUnlocked && !shareToken
     : false;
 
   if (useVideoLoading || (!video && !useVideoError)) {
@@ -465,6 +523,13 @@ export default function Video() {
 
   if (useVideoError === "AUTH_REQUIRED") {
     return <VideoPageSkeleton />;
+  }
+  if (useVideoError === "SHARE_TOKEN_INVALID") {
+    return (
+      <Alert canClose type={VariantType.ERROR}>
+        Ce lien de partage est invalide ou expiré.
+      </Alert>
+    );
   }
 
   if (useVideoError || !video) {
@@ -518,6 +583,31 @@ export default function Video() {
     );
   }
 
+  if (isIframe) {
+    return (
+      <div
+        style={{
+          width: "100%",
+          minHeight: "100vh",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: "#000",
+        }}
+      >
+        {currentStreamTokenError ? (
+          <Alert canClose type={VariantType.ERROR}>
+            {currentStreamTokenError}
+          </Alert>
+        ) : resolvedStreamUrl ? (
+          <VideoPlayer video={video} streamUrl={resolvedStreamUrl} />
+        ) : (
+          <CenteredLoader />
+        )}
+      </div>
+    );
+  }
+
   /* ------------------------------------------------------------------
    * Rendu principal
    * ------------------------------------------------------------------ */
@@ -530,7 +620,25 @@ export default function Video() {
          * ------------------------------------------------------------ */}
         <section className={styles["video-main-section"]}>
           <div className={styles["video-wrapper"]}>
-            {resolvedStreamUrl ? (
+            {currentStreamTokenError ? (
+              <div
+                style={{
+                  width: "100%",
+                  aspectRatio: "16 / 9",
+                  backgroundColor: "#000",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  borderRadius: 8,
+                  overflow: "hidden",
+                  padding: 16,
+                }}
+              >
+                <Alert canClose type={VariantType.ERROR}>
+                  {currentStreamTokenError}
+                </Alert>
+              </div>
+            ) : resolvedStreamUrl ? (
               <VideoPlayer
                 video={video}
                 streamUrl={resolvedStreamUrl}
@@ -603,12 +711,14 @@ export default function Video() {
               </div>
 
               <div className={styles["video-actions-row"]}>
-                {config?.video?.hide_share !== true && (
-                  <VideoShareMenu
-                    video={video}
-                    className={styles["action-pill"]}
-                  />
-                )}
+                {config?.video?.hide_share !== true &&
+                  config?.video?.use_video_access_token !== false && (
+                    <VideoShareMenu
+                      video={video}
+                      className={styles["action-pill"]}
+                      canManageTokens={isOwnerOrCoOwner}
+                    />
+                  )}
                 {video.allow_downloading && (
                   <VideoDownloadMenu
                     video={video}
@@ -712,7 +822,9 @@ export default function Video() {
                             setIsDescriptionExpanded(!isDescriptionExpanded)
                           }
                         >
-                          {isDescriptionExpanded ? t("videoPage.seeLess") : t("videoPage.seeMore")}
+                          {isDescriptionExpanded
+                            ? t("videoPage.seeLess")
+                            : t("videoPage.seeMore")}
                           {isDescriptionExpanded ? (
                             <KeyboardArrowUpIcon
                               fontSize="inherit"
@@ -730,7 +842,9 @@ export default function Video() {
                     <div className={styles["video-infos-details"]}>
                       <div>
                         <dt>{t("common.channel")}</dt>
-                        <dd>{video.channel ? video.channel : t("videoPage.none")}</dd>
+                        <dd>
+                          {video.channel ? video.channel : t("videoPage.none")}
+                        </dd>
                       </div>
                       <div>
                         <dt>{t("videoPage.creator")}</dt>
@@ -770,7 +884,9 @@ export default function Video() {
                   ))}
                 {mobileTab === "apropos" && (
                   <section className={styles["sidebar-card"]}>
-                    <h2 className={styles["sidebar-card-title"]}>{t("videoPage.about")}</h2>
+                    <h2 className={styles["sidebar-card-title"]}>
+                      {t("videoPage.about")}
+                    </h2>
                     <Divider sx={{ mb: 2 }} />
                     <div className={styles["sidebar-list-item"]}>
                       <h4>

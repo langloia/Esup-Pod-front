@@ -493,3 +493,26 @@ div[class*="dataGrid"] tbody tr:hover,
 div[class*="dataGrid"] tbody tr:hover td {
   background-color: rgba(59, 130, 246, 0.08) !important;
 }
+
+/* ========================================================================== */
+/*                      HIDE ROOT LAYOUT IN IFRAME                            */
+/* ========================================================================== */
+html.video-embed-mode .layout > .c__app > div:has(> nav),
+html.video-embed-mode .layout > .c__app > #sidebar-nav,
+html.video-embed-mode .layout > .c__app > #footer,
+html.video-embed-mode .layout > .c__app > #main > nav {
+  display: none !important;
+}
+
+html.video-embed-mode .layout > .c__app > #main {
+  min-height: 100vh;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+html.video-embed-mode .layout > .c__app > #main > .content {
+  width: 100%;
+  max-width: none;
+  min-height: 100vh;
+  padding: 0 !important;
+}

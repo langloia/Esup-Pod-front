@@ -31,13 +31,22 @@ export const getRoutes = () => {
       duplicate: (slug: string) => url + `api/videos/${slug}/duplicate/`,
       bulk: url + "api/videos/bulk/",
       dublinCore: (slug: string) => url + `api/videos/${slug}/dublin-core/`,
-      tokens: url + "api/video-access-tokens/",
       hyperlinks: url + "api/video-hyperlinks/",
       markerTime: url + "api/user-marker-time/",
       marker: (slug: string) => url + `api/marker/${slug}/`,
       saveMarker: (slug: string) => url + `api/marker/${slug}/save/`,
       resetMarker: (slug: string) => url + `api/marker/${slug}/reset/`,
       videoCuts: url + "api/video-cuts/",
+      createStreamToken: (slug: string) =>
+        url + `api/videos/${slug}/create-stream-token/`,
+    },
+    tokens: {
+      list: (videoId?: number) =>
+        url + `api/tokens/${videoId == null ? "" : `?video=${videoId}`}`,
+      create: url + "api/tokens/",
+      delete: (id: number | string) => url + `api/tokens/${id}/`,
+      resolve: (token: string) =>
+        url + `api/tokens/resolve/${encodeURIComponent(token)}/`,
     },
     user: {
       list: url + "api/auth/users/",
